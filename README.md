@@ -25,7 +25,7 @@ A powerful and flexible command-line tool for capturing high-quality webpage scr
 2. Install dependencies:
 
 ```bash
-npm install
+pnpm install
 ```
 
 ### Basic Usage
