@@ -66,24 +66,26 @@ function buildBrowserConfig(options) {
 function buildViewportConfig(options) {
   const width = parseInt(options.width);
   const height = parseInt(options.height);
+  const scaleFactor = parseFloat(options.scaleFactor);
 
   // Validate dimensions are positive integers
   const isValidWidth = Number.isInteger(width) && width > 0;
   const isValidHeight = Number.isInteger(height) && height > 0;
+  const isValidScale = !isNaN(scaleFactor) && scaleFactor > 0 && scaleFactor <= 5;
 
   if (!isValidWidth || !isValidHeight) {
     console.log("Invalid dimensions provided. Using defaults: 1920x1080");
     return {
       width: 1920,
       height: 1080,
-      deviceScaleFactor: 3,
+      deviceScaleFactor: isValidScale ? scaleFactor : 3,
     };
   }
 
   return {
     width,
     height,
-    deviceScaleFactor: 3,
+    deviceScaleFactor: isValidScale ? scaleFactor : 3,
   };
 }
 
@@ -101,10 +103,23 @@ function buildScreenshotConfig(options) {
     filename = `${filename}.png`;
   }
 
-  return {
+  const config = {
     path: filename,
     fullPage: options.fullPage,
+    omitBackground: options.transparent,
   };
+
+  // Add quality setting for JPEG images
+  if (filename.toLowerCase().endsWith(".jpg") || filename.toLowerCase().endsWith(".jpeg")) {
+    const quality = parseInt(options.quality);
+    if (Number.isInteger(quality) && quality >= 0 && quality <= 100) {
+      config.quality = quality;
+    } else {
+      config.quality = 100; // Maximum quality for JPEG
+    }
+  }
+
+  return config;
 }
 
 // Setup CLI with commander
@@ -129,8 +144,29 @@ function setupCLI() {
     )
     .option("-w, --width <pixels>", "Viewport width in pixels", "1920")
     .option("-H, --height <pixels>", "Viewport height in pixels", "1080")
+    .option(
+      "-s, --scale-factor <factor>",
+      "Device scale factor (1-5, higher = better quality)",
+      "3"
+    )
     .option("-f, --full-page", "Capture full scrollable page", false)
     .option("-o, --output <filename>", "Output filename", "showcase1.png")
+    .option(
+      "-q, --quality <0-100>",
+      "JPEG quality (0-100, only for .jpg/.jpeg)",
+      "100"
+    )
+    .option("-t, --transparent", "Transparent background (PNG only)", false)
+    .option(
+      "--disable-animations",
+      "Disable CSS animations and transitions",
+      false
+    )
+    .option(
+      "--wait-fonts",
+      "Wait for fonts to load before screenshot",
+      false
+    )
     .option(
       "-l, --login",
       "Open browser for manual login before screenshot",
@@ -145,6 +181,8 @@ Examples:
   $ node screenshot.mjs -u https://example.com -w 1280 -H 720 --full-page
   $ node screenshot.mjs -u https://example.com -e /usr/bin/google-chrome
   $ node screenshot.mjs -u https://example.com --login -o screenshot.png
+  $ node screenshot.mjs -u https://example.com -s 4 --disable-animations -o hq.png
+  $ node screenshot.mjs -u https://example.com -o image.jpg -q 95
     `
     );
 
@@ -184,10 +222,31 @@ Examples:
     // Set viewport with configuration
     await page.setViewport(viewportConfig);
 
+    // Disable animations if requested
+    if (options.disableAnimations) {
+      await page.evaluateOnNewDocument(() => {
+        const style = document.createElement("style");
+        style.innerHTML = `
+          *, *::before, *::after {
+            animation-duration: 0s !important;
+            animation-delay: 0s !important;
+            transition-duration: 0s !important;
+            transition-delay: 0s !important;
+          }
+        `;
+        document.head.appendChild(style);
+      });
+    }
+
     // Navigate to URL
     await page.goto(options.url, {
       waitUntil: "networkidle0",
     });
+
+    // Wait for fonts to load if requested
+    if (options.waitFonts) {
+      await page.evaluateHandle("document.fonts.ready");
+    }
 
     // Wait for manual login if requested
     if (options.login) {
