@@ -35,6 +35,24 @@ async function promptForUrl() {
   });
 }
 
+// Wait for user to complete login
+async function waitForLoginCompletion() {
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+
+  return new Promise((resolve) => {
+    rl.question(
+      "\nComplete your login in the browser, then press Enter to continue...",
+      () => {
+        rl.close();
+        resolve();
+      }
+    );
+  });
+}
+
 // Configuration builder functions
 function buildBrowserConfig(options) {
   return {
@@ -113,6 +131,11 @@ function setupCLI() {
     .option("-H, --height <pixels>", "Viewport height in pixels", "1080")
     .option("-f, --full-page", "Capture full scrollable page", false)
     .option("-o, --output <filename>", "Output filename", "showcase1.png")
+    .option(
+      "-l, --login",
+      "Open browser for manual login before screenshot",
+      false
+    )
     .addHelpText(
       "after",
       `
@@ -121,6 +144,7 @@ Examples:
   $ node screenshot.mjs -u https://example.com --headless -o screenshot.png
   $ node screenshot.mjs -u https://example.com -w 1280 -H 720 --full-page
   $ node screenshot.mjs -u https://example.com -e /usr/bin/google-chrome
+  $ node screenshot.mjs -u https://example.com --login -o screenshot.png
     `
     );
 
@@ -145,6 +169,12 @@ Examples:
   const viewportConfig = buildViewportConfig(options);
   const screenshotConfig = buildScreenshotConfig(options);
 
+  // Force non-headless mode if login is required
+  if (options.login) {
+    browserConfig.headless = false;
+    console.log("Opening browser for login...");
+  }
+
   let browser;
   try {
     // Launch browser with configuration
@@ -158,6 +188,11 @@ Examples:
     await page.goto(options.url, {
       waitUntil: "networkidle0",
     });
+
+    // Wait for manual login if requested
+    if (options.login) {
+      await waitForLoginCompletion();
+    }
 
     // Capture screenshot with configuration
     await page.screenshot(screenshotConfig);
