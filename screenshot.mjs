@@ -1,6 +1,7 @@
 import puppeteer from "puppeteer";
 import { Command } from "commander";
 import readline from "readline";
+import fs from "fs";
 
 // URL validation function
 function isValidUrl(url) {
@@ -53,6 +54,42 @@ async function waitForLoginCompletion() {
   });
 }
 
+// Parse localStorage data from various formats
+function parseLocalStorageData(localStorageOption) {
+  if (!localStorageOption) return null;
+
+  try {
+    // Try parsing as JSON first
+    return JSON.parse(localStorageOption);
+  } catch {
+    // If not JSON, try parsing as key=value pairs
+    const pairs = localStorageOption.split(",");
+    const data = {};
+
+    for (const pair of pairs) {
+      const [key, ...valueParts] = pair.split("=");
+      if (key && valueParts.length > 0) {
+        data[key.trim()] = valueParts.join("=").trim();
+      }
+    }
+
+    return Object.keys(data).length > 0 ? data : null;
+  }
+}
+
+// Set localStorage data in the page
+async function setLocalStorageData(page, data) {
+  if (!data) return;
+
+  await page.evaluate((storageData) => {
+    for (const [key, value] of Object.entries(storageData)) {
+      localStorage.setItem(key, value);
+    }
+  }, data);
+
+  console.log(`Set ${Object.keys(data).length} localStorage items`);
+}
+
 // Configuration builder functions
 function buildBrowserConfig(options) {
   return {
@@ -71,7 +108,8 @@ function buildViewportConfig(options) {
   // Validate dimensions are positive integers
   const isValidWidth = Number.isInteger(width) && width > 0;
   const isValidHeight = Number.isInteger(height) && height > 0;
-  const isValidScale = !isNaN(scaleFactor) && scaleFactor > 0 && scaleFactor <= 5;
+  const isValidScale =
+    !isNaN(scaleFactor) && scaleFactor > 0 && scaleFactor <= 5;
 
   if (!isValidWidth || !isValidHeight) {
     console.log("Invalid dimensions provided. Using defaults: 1920x1080");
@@ -110,7 +148,10 @@ function buildScreenshotConfig(options) {
   };
 
   // Add quality setting for JPEG images
-  if (filename.toLowerCase().endsWith(".jpg") || filename.toLowerCase().endsWith(".jpeg")) {
+  if (
+    filename.toLowerCase().endsWith(".jpg") ||
+    filename.toLowerCase().endsWith(".jpeg")
+  ) {
     const quality = parseInt(options.quality);
     if (Number.isInteger(quality) && quality >= 0 && quality <= 100) {
       config.quality = quality;
@@ -162,15 +203,19 @@ function setupCLI() {
       "Disable CSS animations and transitions",
       false
     )
-    .option(
-      "--wait-fonts",
-      "Wait for fonts to load before screenshot",
-      false
-    )
+    .option("--wait-fonts", "Wait for fonts to load before screenshot", false)
     .option(
       "-l, --login",
       "Open browser for manual login before screenshot",
       false
+    )
+    .option(
+      "--local-storage <data>",
+      "Set localStorage data (JSON object or key=value,key2=value2 format)"
+    )
+    .option(
+      "--local-storage-file <path>",
+      "Load localStorage data from JSON file"
     )
     .addHelpText(
       "after",
@@ -183,6 +228,9 @@ Examples:
   $ node screenshot.mjs -u https://example.com --login -o screenshot.png
   $ node screenshot.mjs -u https://example.com -s 4 --disable-animations -o hq.png
   $ node screenshot.mjs -u https://example.com -o image.jpg -q 95
+  $ node screenshot.mjs -u https://example.com --local-storage '{"token":"abc123","theme":"dark"}'
+  $ node screenshot.mjs -u https://example.com --local-storage "token=abc123,theme=dark"
+  $ node screenshot.mjs -u https://example.com --local-storage-file ./storage.json
     `
     );
 
@@ -206,6 +254,27 @@ Examples:
   const browserConfig = buildBrowserConfig(options);
   const viewportConfig = buildViewportConfig(options);
   const screenshotConfig = buildScreenshotConfig(options);
+
+  // Parse localStorage data
+  let localStorageData = null;
+  if (options.localStorageFile) {
+    try {
+      const fileContent = fs.readFileSync(options.localStorageFile, "utf8");
+      localStorageData = JSON.parse(fileContent);
+      console.log(`Loaded localStorage data from ${options.localStorageFile}`);
+    } catch (error) {
+      console.error(`Failed to load localStorage file: ${error.message}`);
+      process.exit(1);
+    }
+  } else if (options.localStorage) {
+    localStorageData = parseLocalStorageData(options.localStorage);
+    if (!localStorageData) {
+      console.error(
+        "Invalid localStorage format. Use JSON or key=value,key2=value2"
+      );
+      process.exit(1);
+    }
+  }
 
   // Force non-headless mode if login is required
   if (options.login) {
@@ -242,6 +311,13 @@ Examples:
     await page.goto(options.url, {
       waitUntil: "networkidle0",
     });
+
+    // Set localStorage data if provided
+    if (localStorageData) {
+      await setLocalStorageData(page, localStorageData);
+      // Reload page to apply localStorage changes
+      await page.reload({ waitUntil: "networkidle0" });
+    }
 
     // Wait for fonts to load if requested
     if (options.waitFonts) {
